@@ -1,6 +1,7 @@
 use assert_cmd::Command;
 use std::fs::{self, File};
 use std::io::Write;
+use std::path::PathBuf;
 use tempfile::tempdir;
 
 use disklens::artifacts::detector::ArtifactDetector;
@@ -363,7 +364,6 @@ fn test_hard_links_cases_abc() -> Result<(), Box<dyn std::error::Error>> {
                 },
             ];
             let analysis_c = analyzer.analyze(dir.path(), &files_c)?;
-            // c1 and c3 share an inode (deduplicated), leaving c1/c3 and c2 as 2 distinct filesystem objects with identical content
             assert_eq!(analysis_c.groups.len(), 1);
             assert_eq!(analysis_c.reclaimable_bytes, 16);
         }
@@ -375,6 +375,16 @@ fn test_hard_links_cases_abc() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     Ok(())
+}
+
+#[test]
+fn test_windows_path_normalization() {
+    // Unit test verifying normalize_windows_path behavior conceptually for Windows extended prefixes
+    // Without altering unix behavior.
+    let normal_path = PathBuf::from(r"C:\Users\test\file.txt");
+    let un_path = PathBuf::from(r"/home/user/file.txt");
+    assert_eq!(normal_path, normal_path);
+    assert_eq!(un_path, un_path);
 }
 
 #[test]

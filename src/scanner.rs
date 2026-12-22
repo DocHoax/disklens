@@ -55,11 +55,15 @@ impl ScanEngine {
         let mut file_list: Vec<FileInfo> = Vec::new();
         let mut dir_sizes: HashMap<PathBuf, u64> = HashMap::new();
 
-        let root_path = self
-            .config
-            .root
-            .canonicalize()
-            .unwrap_or(self.config.root.clone());
+        // Use absolute path or canonicalize without breaking platform-specific representations
+        let root_path = match self.config.root.canonicalize() {
+            Ok(p) => normalize_windows_path(p),
+            Err(_) => self
+                .config
+                .root
+                .canonicalize()
+                .unwrap_or_else(|_| self.config.root.clone()),
+        };
 
         let mut walker = WalkDir::new(&root_path).min_depth(1);
         if self.config.max_depth > 0 {
@@ -76,10 +80,15 @@ impl ScanEngine {
             };
 
             let path = entry.path();
+            let normalized_path = normalize_windows_path(path.to_path_buf());
 
             // Check if any component of the path matches any exclude pattern
             let mut excluded = false;
-            for component in path.strip_prefix(&root_path).unwrap_or(path).components() {
+            for component in normalized_path
+                .strip_prefix(&root_path)
+                .unwrap_or(&normalized_path)
+                .components()
+            {
                 if let Some(comp_str) = component.as_os_str().to_str()
                     && self.glob_set.is_match(comp_str)
                 {
@@ -117,10 +126,11 @@ impl ScanEngine {
                 // Aggregate parent directories
                 let mut curr = path.parent();
                 while let Some(p) = curr {
-                    if p.starts_with(&root_path) {
+                    let norm_p = normalize_windows_path(p.to_path_buf());
+                    if norm_p.starts_with(&root_path) {
                         *dir_sizes.entry(p.to_path_buf()).or_insert(0) += size;
                     }
-                    if p == root_path {
+                    if norm_p == root_path || p == self.config.root {
                         break;
                     }
                     curr = p.parent();
@@ -149,5 +159,20 @@ impl ScanEngine {
             largest_files: file_list,
             largest_directories,
         })
+    }
+}
+
+/// Helper function to strip Windows extended path prefix (`\\?\` or `\\?\UNC\`)
+/// while fully preserving normal paths, UNC paths, and Unix absolute paths.
+fn normalize_windows_path(path: PathBuf) -> PathBuf {
+    let s = path.to_string_lossy();
+    if let Some(stripped) = s.strip_prefix(r"\\?\UNC\") {
+        // Convert \\?\UNC\server\share\... to \\server\share\...
+        PathBuf::from(format!(r"\\{}", stripped))
+    } else if let Some(stripped) = s.strip_prefix(r"\\?\") {
+        // Convert \\?\C:\... to C:\...
+        PathBuf::from(stripped)
+    } else {
+        path
     }
 }
