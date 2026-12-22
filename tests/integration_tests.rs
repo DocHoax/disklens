@@ -291,28 +291,87 @@ fn test_disappearing_and_empty_artifacts() -> Result<(), Box<dyn std::error::Err
 }
 
 #[test]
-fn test_hard_links_accounting() -> Result<(), Box<dyn std::error::Error>> {
+fn test_hard_links_cases_abc() -> Result<(), Box<dyn std::error::Error>> {
     let dir = tempdir()?;
-    let f1 = dir.path().join("original.txt");
-    File::create(&f1)?.write_all(b"shared inode content")?;
 
-    let f2 = dir.path().join("link1.txt");
-    if fs::hard_link(&f1, &f2).is_ok() {
-        let files = vec![
-            FileInfo {
-                path: f1.display().to_string(),
-                size_bytes: 20,
-            },
-            FileInfo {
-                path: f2.display().to_string(),
-                size_bytes: 20,
-            },
-        ];
+    // Case A: Two independent files with identical content
+    let a1 = dir.path().join("indep1.txt");
+    let a2 = dir.path().join("indep2.txt");
+    File::create(&a1)?.write_all(b"independent shared content")?;
+    File::create(&a2)?.write_all(b"independent shared content")?;
 
-        let analyzer = DuplicateAnalyzer::new(1);
-        let analysis = analyzer.analyze(dir.path(), &files)?;
-        #[cfg(unix)]
-        assert_eq!(analysis.reclaimable_bytes, 0);
+    let files_a = vec![
+        FileInfo {
+            path: a1.display().to_string(),
+            size_bytes: 26,
+        },
+        FileInfo {
+            path: a2.display().to_string(),
+            size_bytes: 26,
+        },
+    ];
+    let analyzer = DuplicateAnalyzer::new(1);
+    let analysis_a = analyzer.analyze(dir.path(), &files_a)?;
+    assert_eq!(analysis_a.groups.len(), 1);
+    assert_eq!(analysis_a.total_duplicate_files, 2);
+    assert_eq!(analysis_a.reclaimable_bytes, 26);
+
+    // Case B & C: Hard link scenarios (supported on Unix)
+    #[cfg(unix)]
+    {
+        let b1 = dir.path().join("orig_b.txt");
+        File::create(&b1)?.write_all(b"hardlink b content")?;
+        let b2 = dir.path().join("link_b.txt");
+
+        if fs::hard_link(&b1, &b2).is_ok() {
+            // Case B: Two paths referencing the same hard-linked filesystem object
+            let files_b = vec![
+                FileInfo {
+                    path: b1.display().to_string(),
+                    size_bytes: 18,
+                },
+                FileInfo {
+                    path: b2.display().to_string(),
+                    size_bytes: 18,
+                },
+            ];
+            let analysis_b = analyzer.analyze(dir.path(), &files_b)?;
+            assert_eq!(analysis_b.groups.len(), 0);
+            assert_eq!(analysis_b.reclaimable_bytes, 0);
+
+            // Case C: Two independent identical files plus an additional hard link to one
+            let c1 = dir.path().join("orig_c1.txt");
+            let c2 = dir.path().join("orig_c2.txt");
+            File::create(&c1)?.write_all(b"shared c content")?;
+            File::create(&c2)?.write_all(b"shared c content")?;
+
+            let c3 = dir.path().join("link_c1.txt");
+            let _ = fs::hard_link(&c1, &c3);
+
+            let files_c = vec![
+                FileInfo {
+                    path: c1.display().to_string(),
+                    size_bytes: 16,
+                },
+                FileInfo {
+                    path: c2.display().to_string(),
+                    size_bytes: 16,
+                },
+                FileInfo {
+                    path: c3.display().to_string(),
+                    size_bytes: 16,
+                },
+            ];
+            let analysis_c = analyzer.analyze(dir.path(), &files_c)?;
+            // c1 and c3 share an inode (deduplicated), leaving c1/c3 and c2 as 2 distinct filesystem objects with identical content
+            assert_eq!(analysis_c.groups.len(), 1);
+            assert_eq!(analysis_c.reclaimable_bytes, 16);
+        }
+    }
+
+    #[cfg(not(unix))]
+    {
+        println!("Hard-link integration assertions skipped on non-Unix platform.");
     }
 
     Ok(())
