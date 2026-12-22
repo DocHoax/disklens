@@ -5,7 +5,7 @@ use tempfile::tempdir;
 
 use disklens::artifacts::detector::ArtifactDetector;
 use disklens::duplicates::analyzer::DuplicateAnalyzer;
-use disklens::duplicates::hashing::{hash_file, hash_file_graceful};
+use disklens::duplicates::hashing::{HashResult, hash_file, hash_file_safe};
 use disklens::insights::InsightsEngine;
 use disklens::models::{FileInfo, SortBy, SortOrder};
 use disklens::scanner::{ScanEngine, ScannerConfig};
@@ -220,8 +220,11 @@ fn test_blake3_hashing_and_edge_cases() -> Result<(), Box<dyn std::error::Error>
     assert!(!hash.is_empty());
 
     let missing_path = dir.path().join("non_existent.txt");
-    let fallback = hash_file_graceful(&missing_path);
-    assert!(fallback.is_empty());
+    let res = hash_file_safe(&missing_path);
+    match res {
+        HashResult::IoError(_) => {}
+        _ => panic!("Expected IoError for missing path"),
+    }
 
     Ok(())
 }
@@ -259,7 +262,6 @@ fn test_insights_engine() -> Result<(), Box<dyn std::error::Error>> {
         scan_result.total_size_bytes
     );
 
-    // Verify JSON serialization
     let json = serde_json::to_string_pretty(&report)?;
     assert!(!json.is_empty());
 
@@ -289,32 +291,29 @@ fn test_disappearing_and_empty_artifacts() -> Result<(), Box<dyn std::error::Err
 }
 
 #[test]
-fn test_hard_links_and_mutations() -> Result<(), Box<dyn std::error::Error>> {
+fn test_hard_links_accounting() -> Result<(), Box<dyn std::error::Error>> {
     let dir = tempdir()?;
     let f1 = dir.path().join("original.txt");
-    File::create(&f1)?.write_all(b"hard link test content")?;
+    File::create(&f1)?.write_all(b"shared inode content")?;
 
-    let f2 = dir.path().join("hardlink.txt");
-    // Attempt hard link; if unsupported on OS, fallback to copy for test portability
-    if fs::hard_link(&f1, &f2).is_err() {
-        fs::copy(&f1, &f2)?;
+    let f2 = dir.path().join("link1.txt");
+    if fs::hard_link(&f1, &f2).is_ok() {
+        let files = vec![
+            FileInfo {
+                path: f1.display().to_string(),
+                size_bytes: 20,
+            },
+            FileInfo {
+                path: f2.display().to_string(),
+                size_bytes: 20,
+            },
+        ];
+
+        let analyzer = DuplicateAnalyzer::new(1);
+        let analysis = analyzer.analyze(dir.path(), &files)?;
+        #[cfg(unix)]
+        assert_eq!(analysis.reclaimable_bytes, 0);
     }
-
-    let files = vec![
-        FileInfo {
-            path: f1.display().to_string(),
-            size_bytes: 22,
-        },
-        FileInfo {
-            path: f2.display().to_string(),
-            size_bytes: 22,
-        },
-    ];
-
-    let analyzer = DuplicateAnalyzer::new(1);
-    let analysis = analyzer.analyze(dir.path(), &files)?;
-    // Even if hard-linked or copied, content hash is identical
-    assert_eq!(analysis.groups.len(), 1);
 
     Ok(())
 }

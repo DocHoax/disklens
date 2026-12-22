@@ -1,8 +1,18 @@
+use crate::duplicates::hashing::{HashResult, hash_file_safe};
 use crate::duplicates::{DuplicateAnalysis, DuplicateGroup};
 use crate::error::DiskLensError;
 use crate::models::FileInfo;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
+
+#[cfg(unix)]
+use std::os::unix::fs::MetadataExt;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct FileIdentity {
+    dev: u64,
+    ino: u64,
+}
 
 pub struct DuplicateAnalyzer {
     min_size: u64,
@@ -26,6 +36,9 @@ impl DuplicateAnalyzer {
             }
         }
 
+        // Track seen filesystem identities (hard links) to prevent duplicate counting
+        let mut seen_identities: HashSet<FileIdentity> = HashSet::new();
+
         // Stage 2 & 3: Hash candidate files whose size has > 1 file
         let mut content_groups: HashMap<String, Vec<String>> = HashMap::new();
         let mut total_dup_files = 0;
@@ -33,15 +46,36 @@ impl DuplicateAnalyzer {
 
         for (&size, group) in &size_groups {
             if group.len() < 2 {
-                continue; // Unique size, skip hashing
+                continue;
             }
 
             let mut hash_map: HashMap<String, Vec<String>> = HashMap::new();
             for file in group {
                 let path = Path::new(&file.path);
-                let hash = crate::duplicates::hashing::hash_file_graceful(path);
-                if !hash.is_empty() {
-                    hash_map.entry(hash).or_default().push(file.path.clone());
+
+                // Check hard-link identity on Unix
+                #[cfg(unix)]
+                {
+                    if let Ok(meta) = std::fs::metadata(path) {
+                        let identity = FileIdentity {
+                            dev: meta.dev(),
+                            ino: meta.ino(),
+                        };
+                        // If this exact inode has already been processed, skip as a hard link
+                        if !seen_identities.insert(identity) {
+                            continue;
+                        }
+                    }
+                }
+
+                match hash_file_safe(path) {
+                    HashResult::Success(hash) => {
+                        hash_map.entry(hash).or_default().push(file.path.clone());
+                    }
+                    HashResult::Unstable { .. } | HashResult::IoError(_) => {
+                        // Discard unstable or failed hashes
+                        continue;
+                    }
                 }
             }
 
