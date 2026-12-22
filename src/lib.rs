@@ -1,6 +1,9 @@
+pub mod artifacts;
 pub mod cli;
+pub mod duplicates;
 pub mod error;
 pub mod formatter;
+pub mod insights;
 pub mod models;
 pub mod output;
 pub mod scanner;
