@@ -296,7 +296,7 @@ fn test_hard_links_and_mutations() -> Result<(), Box<dyn std::error::Error>> {
 
     let f2 = dir.path().join("hardlink.txt");
     // Attempt hard link; if unsupported on OS, fallback to copy for test portability
-    if let Err(_) = fs::hard_link(&f1, &f2) {
+    if fs::hard_link(&f1, &f2).is_err() {
         fs::copy(&f1, &f2)?;
     }
 
