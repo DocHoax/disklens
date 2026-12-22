@@ -1,7 +1,7 @@
+use assert_cmd::Command;
 use std::fs::{self, File};
 use std::io::Write;
 use tempfile::tempdir;
-use assert_cmd::Command;
 
 use disklens::artifacts::detector::ArtifactDetector;
 use disklens::duplicates::analyzer::DuplicateAnalyzer;

@@ -48,6 +48,7 @@ pub fn hash_file(path: &std::path::Path, buffer_size: usize) -> Result<String, s
 }
 
 /// Compute BLAKE3 hash of a file with explicit Result return for error handling.
+#[allow(dead_code)]
 pub fn hash_file_result(path: &std::path::Path) -> Result<String, std::io::Error> {
     hash_file(path, 64 * 1024)
 }
