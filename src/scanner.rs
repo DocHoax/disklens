@@ -164,7 +164,7 @@ impl ScanEngine {
 
 /// Helper function to strip Windows extended path prefix (`\\?\` or `\\?\UNC\`)
 /// while fully preserving normal paths, UNC paths, and Unix absolute paths.
-fn normalize_windows_path(path: PathBuf) -> PathBuf {
+pub fn normalize_windows_path(path: PathBuf) -> PathBuf {
     let s = path.to_string_lossy();
     if let Some(stripped) = s.strip_prefix(r"\\?\UNC\") {
         // Convert \\?\UNC\server\share\... to \\server\share\...
@@ -174,5 +174,31 @@ fn normalize_windows_path(path: PathBuf) -> PathBuf {
         PathBuf::from(stripped)
     } else {
         path
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_normalize_windows_path_variants() {
+        let extended_drive = PathBuf::from(r"\\?\C:\Users\Test\file.txt");
+        assert_eq!(
+            normalize_windows_path(extended_drive),
+            PathBuf::from(r"C:\Users\Test\file.txt")
+        );
+
+        let extended_unc = PathBuf::from(r"\\?\UNC\Server\Share\file.txt");
+        assert_eq!(
+            normalize_windows_path(extended_unc),
+            PathBuf::from(r"\\Server\Share\file.txt")
+        );
+
+        let normal_path = PathBuf::from(r"C:\Users\Test\file.txt");
+        assert_eq!(normalize_windows_path(normal_path.clone()), normal_path);
+
+        let unix_path = PathBuf::from("/home/user/file.txt");
+        assert_eq!(normalize_windows_path(unix_path.clone()), unix_path);
     }
 }
