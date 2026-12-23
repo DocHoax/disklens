@@ -8,35 +8,36 @@ use disklens::scanner::{ScanEngine, ScannerConfig};
 #[test]
 fn test_windows_scanner_diagnostic_pipeline() -> Result<(), Box<dyn std::error::Error>> {
     let dir = tempdir()?;
+
+    // 1. Basic file with open handle
     let file_path = dir.path().join("diagnostic_probe.txt");
     let mut file = File::create(&file_path)?;
     file.write_all(b"1234567890123456")?; // exactly 16 bytes
 
-    let direct_meta = std::fs::metadata(&file_path)?;
-    println!("=== WINDOWS DIAGNOSTIC PROBE ===");
-    println!("Configured root path: {:?}", dir.path());
-    println!("Canonical root path: {:?}", dir.path().canonicalize());
-    println!("Direct file path: {:?}", file_path);
-    println!("Direct metadata length: {}", direct_meta.len());
+    // 2. Nested directory scenario with open handle
+    let sub_dir = dir.path().join("nested");
+    std::fs::create_dir(&sub_dir)?;
+    let nested_file_path = sub_dir.join("nested_probe.txt");
+    let mut nested_file = File::create(&nested_file_path)?;
+    nested_file.write_all(b"12345")?; // 5 bytes
 
-    let root_path = dir
-        .path()
-        .canonicalize()
-        .unwrap_or_else(|_| dir.path().to_path_buf());
-    println!("WalkDir iteration trace over root: {:?}", root_path);
-    for entry in WalkDir::new(&root_path).min_depth(1) {
-        match entry {
-            Ok(e) => {
-                println!(
-                    "  WalkDir entry: {:?} | file_type: {:?} | metadata: {:?}",
-                    e.path(),
-                    e.file_type(),
-                    e.metadata().map(|m| m.len())
-                );
-            }
-            Err(err) => {
-                println!("  WalkDir error: {:?}", err);
-            }
+    // 3. Unicode and spaces filename scenario with open handle
+    let unicode_file_path = dir.path().join("file with spaces & unicode 🚀.txt");
+    let mut unicode_file = File::create(&unicode_file_path)?;
+    unicode_file.write_all(b"unicode test")?; // 12 bytes
+
+    println!("=== WINDOWS DIAGNOSTIC PROBE (OPEN HANDLES) ===");
+    println!("Configured root path: {:?}", dir.path());
+
+    for e in WalkDir::new(dir.path()).min_depth(1).into_iter().flatten() {
+        let p = e.path();
+        if p.is_file() {
+            let entry_meta = e.metadata().map(|m| m.len());
+            let direct_meta = std::fs::metadata(p).map(|m| m.len());
+            println!(
+                "  Path: {:?} | WalkDir entry.metadata(): {:?} | std::fs::metadata(): {:?}",
+                p, entry_meta, direct_meta
+            );
         }
     }
 
@@ -54,10 +55,11 @@ fn test_windows_scanner_diagnostic_pipeline() -> Result<(), Box<dyn std::error::
     println!("Scan result total_size_bytes: {}", result.total_size_bytes);
     println!("Scan result skipped_entries: {}", result.skipped_entries);
     println!("Largest files found: {:?}", result.largest_files);
-    println!("================================");
+    println!("================================================");
 
-    assert_eq!(result.total_files, 1);
-    assert_eq!(result.total_size_bytes, 16);
+    assert_eq!(result.total_files, 3);
+    // 16 + 5 + 12 = 33 bytes total
+    assert_eq!(result.total_size_bytes, 33);
 
     Ok(())
 }

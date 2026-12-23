@@ -106,7 +106,7 @@ impl ScanEngine {
                 total_directories += 1;
                 dir_sizes.entry(path.to_path_buf()).or_insert(0);
             } else if entry.file_type().is_file() {
-                let metadata = match entry.metadata() {
+                let metadata = match std::fs::metadata(path) {
                     Ok(m) => m,
                     Err(_) => {
                         skipped_entries += 1;
