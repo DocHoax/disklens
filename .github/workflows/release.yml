@@ -4,12 +4,23 @@ on:
   push:
     tags:
       - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v0.2.0)'
+        required: false
+        default: 'v0.2.0'
+        type: string
+
+permissions:
+  contents: write
 
 jobs:
   build-release:
     name: Build release artifacts
     runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
         include:
           - os: ubuntu-latest
@@ -78,6 +89,7 @@ jobs:
     - name: Release
       uses: softprops/action-gh-release@v2
       with:
+        tag_name: ${{ inputs.tag || github.ref_name }}
         files: |
           ${{ matrix.archive_name }}
           ${{ matrix.archive_name }}.sha256
