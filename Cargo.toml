@@ -1,7 +1,11 @@
 [package]
 name = "disklens"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
+authors = ["Muhammad Olawale Adam <sonofadam612@gmail.com>"]
+description = "A lightweight, fast, developer-focused storage intelligence and disk usage analyzer in Rust"
+license = "MIT"
+repository = "https://github.com/DocHoax/disklens"
 
 [dependencies]
 clap = { version = "4.5", features = ["derive"] }
@@ -13,6 +17,7 @@ thiserror = "2.0"
 comfy-table = "7.1"
 humansize = "2.1"
 globset = "0.4"
+blake3 = "1.4"
 
 [dev-dependencies]
 tempfile = "3.10"

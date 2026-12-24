@@ -55,11 +55,15 @@ impl ScanEngine {
         let mut file_list: Vec<FileInfo> = Vec::new();
         let mut dir_sizes: HashMap<PathBuf, u64> = HashMap::new();
 
-        let root_path = self
-            .config
-            .root
-            .canonicalize()
-            .unwrap_or(self.config.root.clone());
+        // Use absolute path or canonicalize without breaking platform-specific representations
+        let root_path = match self.config.root.canonicalize() {
+            Ok(p) => normalize_windows_path(p),
+            Err(_) => self
+                .config
+                .root
+                .canonicalize()
+                .unwrap_or_else(|_| self.config.root.clone()),
+        };
 
         let mut walker = WalkDir::new(&root_path).min_depth(1);
         if self.config.max_depth > 0 {
@@ -76,10 +80,15 @@ impl ScanEngine {
             };
 
             let path = entry.path();
+            let normalized_path = normalize_windows_path(path.to_path_buf());
 
             // Check if any component of the path matches any exclude pattern
             let mut excluded = false;
-            for component in path.strip_prefix(&root_path).unwrap_or(path).components() {
+            for component in normalized_path
+                .strip_prefix(&root_path)
+                .unwrap_or(&normalized_path)
+                .components()
+            {
                 if let Some(comp_str) = component.as_os_str().to_str()
                     && self.glob_set.is_match(comp_str)
                 {
@@ -97,7 +106,7 @@ impl ScanEngine {
                 total_directories += 1;
                 dir_sizes.entry(path.to_path_buf()).or_insert(0);
             } else if entry.file_type().is_file() {
-                let metadata = match entry.metadata() {
+                let metadata = match std::fs::metadata(path) {
                     Ok(m) => m,
                     Err(_) => {
                         skipped_entries += 1;
@@ -117,10 +126,11 @@ impl ScanEngine {
                 // Aggregate parent directories
                 let mut curr = path.parent();
                 while let Some(p) = curr {
-                    if p.starts_with(&root_path) {
+                    let norm_p = normalize_windows_path(p.to_path_buf());
+                    if norm_p.starts_with(&root_path) {
                         *dir_sizes.entry(p.to_path_buf()).or_insert(0) += size;
                     }
-                    if p == root_path {
+                    if norm_p == root_path || p == self.config.root {
                         break;
                     }
                     curr = p.parent();
@@ -149,5 +159,46 @@ impl ScanEngine {
             largest_files: file_list,
             largest_directories,
         })
+    }
+}
+
+/// Helper function to strip Windows extended path prefix (`\\?\` or `\\?\UNC\`)
+/// while fully preserving normal paths, UNC paths, and Unix absolute paths.
+pub fn normalize_windows_path(path: PathBuf) -> PathBuf {
+    let s = path.to_string_lossy();
+    if let Some(stripped) = s.strip_prefix(r"\\?\UNC\") {
+        // Convert \\?\UNC\server\share\... to \\server\share\...
+        PathBuf::from(format!(r"\\{}", stripped))
+    } else if let Some(stripped) = s.strip_prefix(r"\\?\") {
+        // Convert \\?\C:\... to C:\...
+        PathBuf::from(stripped)
+    } else {
+        path
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_normalize_windows_path_variants() {
+        let extended_drive = PathBuf::from(r"\\?\C:\Users\Test\file.txt");
+        assert_eq!(
+            normalize_windows_path(extended_drive),
+            PathBuf::from(r"C:\Users\Test\file.txt")
+        );
+
+        let extended_unc = PathBuf::from(r"\\?\UNC\Server\Share\file.txt");
+        assert_eq!(
+            normalize_windows_path(extended_unc),
+            PathBuf::from(r"\\Server\Share\file.txt")
+        );
+
+        let normal_path = PathBuf::from(r"C:\Users\Test\file.txt");
+        assert_eq!(normalize_windows_path(normal_path.clone()), normal_path);
+
+        let unix_path = PathBuf::from("/home/user/file.txt");
+        assert_eq!(normalize_windows_path(unix_path.clone()), unix_path);
     }
 }
